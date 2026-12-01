@@ -1,130 +1,104 @@
 package org.example;
 
+import java.math.BigDecimal;
 import java.util.Scanner;
-import java.sql.SQLException;
+import java.util.concurrent.CompletionException;
+
 public class Main {
-
-    public static void main(String[] args) throws SQLException {
-
-        Scanner scanner = new Scanner(System.in);
-        InventoryManager inventory = new InventoryManager();
-
-        boolean running = true;
-
-        while (running) {
-
-            System.out.println("\n===== SMART INVENTORY =====");
-            System.out.println("1. Produkt hinzufügen");
-            System.out.println("2. Alle Produkte anzeigen");
-            System.out.println("3. Produkt suchen");
-            System.out.println("4. Produkt löschen");
-            System.out.println("5. Produkt bearbeiten");
-            System.out.println("0. Programm beenden");
-            System.out.print("Deine Auswahl: ");
-
-            String choice = scanner.nextLine();
-
-            switch (choice) {
-
-                case "1":
-                    try {
-                        System.out.print("Produkt-ID: ");
-                        int id = Integer.parseInt(scanner.nextLine());
-
-                        if (inventory.findProduct(id) != null) {
-                            System.out.println("Diese ID existiert bereits!");
-                            break;
-                        }
-
-                        System.out.print("Produktname: ");
-                        String name = scanner.nextLine();
-
-                        System.out.print("Preis: ");
-                        double price = Double.parseDouble(scanner.nextLine());
-
-                        System.out.print("Menge: ");
-                        int quantity = Integer.parseInt(scanner.nextLine());
-
-                        if (name.isBlank() || price < 0 || quantity < 0) {
-                            System.out.println("Ungültige Produktdaten!");
-                            break;
-                        }
-
-                        inventory.addProduct(
-                                new Product(id, name, price, quantity)
-                        );
-
-                    } catch (NumberFormatException e) {
-                        System.out.println("Bitte gültige Zahlen eingeben!");
-                    } catch (IllegalArgumentException e) {
-                        System.out.println("Ungültige Produktdaten: " + e.getMessage());
-                    }
-                    break;
-
-                case "2":
-                    inventory.showAllProducts();
-                    break;
-
-                case "3":
-                    try {
-                        System.out.print("Gesuchte Produkt-ID: ");
-                        int searchId = Integer.parseInt(scanner.nextLine());
-
-                        Product found = inventory.findProduct(searchId);
-
-                        if (found != null) {
-                            found.displayInfo();
-                        } else {
-                            System.out.println("Produkt nicht gefunden!");
-                        }
-
-                    } catch (NumberFormatException e) {
-                        System.out.println("Ungültige ID!");
-                    }
-                    break;
-
-                case "4":
-                    try {
-                        System.out.print("Produkt-ID zum Löschen: ");
-                        int deleteId = Integer.parseInt(scanner.nextLine());
-
-                        inventory.removeProduct(deleteId);
-
-                    } catch (NumberFormatException e) {
-                        System.out.println("Ungültige ID!");
-                    }
-                    break;
-
-
-                case "5":
-                    try {
-                        System.out.print("Produkt-ID: ");
-                        int updateId = Integer.parseInt(scanner.nextLine());
-
-                        System.out.print("Neuer Preis: ");
-                        double newPrice = Double.parseDouble(scanner.nextLine());
-
-                        System.out.print("Neue Menge: ");
-                        int newQuantity = Integer.parseInt(scanner.nextLine());
-
-                        inventory.updateProduct(updateId, newPrice, newQuantity);
-
-                    } catch (NumberFormatException e) {
-                        System.out.println("Bitte gültige Zahlen eingeben!");
-                    }
-                    break;
-
-
-                case "0":
-                    running = false;
-                    System.out.println("Programm beendet.");
-                    break;
-
-                default:
-                    System.out.println("Ungültige Auswahl!");
-            }
+    public static void main(String[] args) {
+        InventoryClient client;
+        try {
+            client = InventoryClient.configured();
+        } catch (IllegalArgumentException exception) {
+            System.out.println(exception.getMessage());
+            return;
         }
 
-        scanner.close();
+        try (Scanner scanner = new Scanner(System.in)) {
+            while (true) {
+                System.out.println("""
+
+                        ===== SMART INVENTORY =====
+                        1. Produkt hinzufügen
+                        2. Alle Produkte anzeigen
+                        3. Produkt suchen
+                        4. Produkt löschen
+                        5. Produkt bearbeiten
+                        0. Programm beenden""");
+                System.out.print("Deine Auswahl: ");
+
+                if (!scanner.hasNextLine()) {
+                    return;
+                }
+                try {
+                    switch (scanner.nextLine()) {
+                        case "1" -> {
+                            int id = readInt(scanner, "Produkt-ID: ");
+                            String name = read(scanner, "Produktname: ");
+                            BigDecimal price = readPrice(scanner, "Preis: ");
+                            int quantity = readInt(scanner, "Menge: ");
+                            InventoryProduct saved = client.create(new InventoryProduct(id, name, price, quantity)).join();
+                            System.out.println("Produkt gespeichert: " + saved.name());
+                        }
+                        case "2" -> {
+                            var products = client.list().join();
+                            if (products.isEmpty()) {
+                                System.out.println("Lager ist leer.");
+                            }
+                            products.forEach(Main::display);
+                        }
+                        case "3" -> display(client.get(readInt(scanner, "Gesuchte Produkt-ID: ")).join());
+                        case "4" -> {
+                            client.delete(readInt(scanner, "Produkt-ID zum Löschen: ")).join();
+                            System.out.println("Produkt gelöscht.");
+                        }
+                        case "5" -> {
+                            int id = readInt(scanner, "Produkt-ID: ");
+                            BigDecimal price = readPrice(scanner, "Neuer Preis: ");
+                            int quantity = readInt(scanner, "Neue Menge: ");
+                            InventoryProduct existing = client.get(id).join();
+                            client.update(new InventoryProduct(id, existing.name(), price, quantity,
+                                    existing.category(), existing.minimumStock())).join();
+                            System.out.println("Produkt erfolgreich aktualisiert!");
+                        }
+                        case "0" -> {
+                            System.out.println("Programm beendet.");
+                            return;
+                        }
+                        default -> System.out.println("Ungültige Auswahl!");
+                    }
+                } catch (NumberFormatException exception) {
+                    System.out.println("Bitte gültige Zahlen eingeben!");
+                } catch (CompletionException exception) {
+                    System.out.println(InventoryRequestException.message(exception));
+                } catch (java.util.NoSuchElementException exception) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private static String read(Scanner scanner, String prompt) {
+        System.out.print(prompt);
+        return scanner.nextLine().trim();
+    }
+
+    private static int readInt(Scanner scanner, String prompt) {
+        return Integer.parseInt(read(scanner, prompt));
+    }
+
+    private static BigDecimal readPrice(Scanner scanner, String prompt) {
+        return new BigDecimal(read(scanner, prompt).replace(',', '.'));
+    }
+
+    private static void display(InventoryProduct product) {
+        System.out.println("ID: " + product.id());
+        System.out.println("Name: " + product.name());
+        System.out.println("Preis: " + product.price().toPlainString() + " EUR");
+        System.out.println("Bestand: " + product.quantity());
+        System.out.println("Kategorie: " + product.category());
+        System.out.println("Mindestbestand: " + product.minimumStock());
+        System.out.println("Status: " + product.stockStatus());
+        System.out.println("--------------------");
     }
 }

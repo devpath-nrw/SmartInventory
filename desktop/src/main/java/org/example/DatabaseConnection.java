@@ -19,7 +19,8 @@ public class DatabaseConnection {
             throw new SQLException("DB_PASSWORD ist nicht gesetzt.");
         }
 
-        return DriverManager.getConnection(URL, USER, password);
+        return DriverManager.getConnection(System.getenv().getOrDefault("DB_URL", URL),
+                System.getenv().getOrDefault("DB_USER", USER), password);
     }
 }
 
