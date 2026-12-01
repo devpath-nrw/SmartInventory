@@ -1,0 +1,10 @@
+**
+!pom.xml
+!backend/
+!backend/pom.xml
+!backend/Dockerfile
+!backend/src/
+!backend/src/main/
+!backend/src/main/**
+!desktop/
+!desktop/pom.xml
