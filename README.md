@@ -1,176 +1,136 @@
 # SmartInventory
 
-### Modern Inventory Management Desktop Application
+![Java 21](screenshots/badges/java.svg) ![JavaFX 21](screenshots/badges/javafx.svg) ![Spring Boot 4](screenshots/badges/spring-boot.svg) ![PostgreSQL 15](screenshots/badges/postgresql.svg) ![Docker Compose](screenshots/badges/docker.svg)
 
-SmartInventory is a desktop inventory management application built with **Java 21, JavaFX, and PostgreSQL**.
+SmartInventory is a desktop application for small warehouse and workshop inventories. The JavaFX dashboard highlights items that need replenishment and shows how much capital is tied up in stock. The product workspace supports editing, combined filters, and CSV export for handoff.
 
-The application provides a modern dashboard for managing products, monitoring stock quantities, and tracking inventory value. It demonstrates practical Java development, object-oriented programming, database integration, and automated testing.
+> **61 automated tests passed locally** across the desktop and backend. GitHub Actions is configured for hosted verification.
 
-## Features
+![SmartInventory dashboard with synthetic stock levels, inventory value and replenishment priorities](screenshots/release-dashboard.png)
 
-- **Dashboard:** Overview of total products, stock quantities, and inventory value.
-- **Product Management:** Add, view, edit, and delete products.
-- **Live Search:** Search for products by name or ID.
-- **Input Validation:** Prevent invalid product data.
-- **Database Persistence:** Store and retrieve products using PostgreSQL and JDBC.
-- **Modern UI:** JavaFX interface with custom CSS styling.
-- **Error Handling:** Informative validation and database error messages.
+## Product walkthrough
 
-## Screenshots
+![SmartInventory workflow showing a low-stock search, replenishment, updated metrics and a saved CSV](screenshots/release-walkthrough.gif)
 
-### Dashboard
-Overview of inventory statistics and stock value.
+[Watch the 49-second live application recording](screenshots/release-walkthrough.mp4)
 
-![Dashboard](screenshots/dashboard.png)
+The recording uses synthetic inventory. It follows one item from the low-stock filter through replenishment, updated dashboard metrics, and CSV export.
 
-### Product Management
-Manage products through a modern interface.
+| Product workspace | Edit product |
+| --- | --- |
+| ![Product table with stock-status indicators and category filters](screenshots/release-products.png) | ![Edit form with the minimum stock field and both form actions](screenshots/release-edit.png) |
 
-![Products](screenshots/products.png)
+- **Replenishment** prioritizes zero-stock items, then orders low-stock items by the units needed to move above their minimum. Stock is low when it is positive and at or below the minimum.
+- **Product management** supports create, edit and delete. The table combines name or ID, category and status filters with sorting.
+- **CSV export** saves the filtered table in its current sort order. It uses UTF-8 with a BOM, semicolons and decimal commas for German Excel, with escaping for formula-like text.
+- **Connection recovery** keeps the last successful inventory visible when a refresh fails. Network requests run outside the JavaFX application thread.
 
-### Add Product
-Add new products to the inventory.
+## Architecture and stack
 
-![Add Product](screenshots/add-product.png)
+~~~mermaid
+flowchart TB
+    subgraph desktop["Desktop module (Java 21)"]
+        FX["JavaFX desktop"] --> CLIENT["InventoryClient"]
+        CLI["Console"] --> CLIENT
+        CLIENT -->|Default| HTTP["Java HTTP Client + Jackson"]
+        CLIENT -.-> JDBC["JDBC fallback"]
+    end
 
-### Edit Product
-Update existing product information.
+    subgraph backend["Backend module (Spring Boot 4)"]
+        API["Spring MVC + validation"] --> SERVICE["Transactional product service"]
+        SERVICE --> JPA["Spring Data JPA"]
+        FLYWAY["Flyway"]
+    end
 
-![Edit Product](screenshots/edit-product.png)
+    PG[("PostgreSQL 15")]
+    HTTP -->|JSON over HTTP| API
+    JPA --> PG
+    FLYWAY -->|V1 and V2 migrations| PG
+    JDBC -.->|Schema-aware SQL| PG
+~~~
 
-### Input Validation
-Invalid product data is rejected with a clear error message.
+| Module | Responsibility |
+| --- | --- |
+| [desktop](desktop/) | Java 21, JavaFX 21 and CSS, desktop and console entry points, HTTP client, dashboard calculations, filtering and CSV export |
+| [backend](backend/) | Spring Boot 4, REST controllers and validation, transactional service, Spring Data JPA, Flyway, Actuator and OpenAPI |
+| [database](database/) | Original schema fixture for upgrade tests and a separate synthetic demo seed |
+| [Verification workflow](.github/workflows/ci.yml) | Maven reactor on Java 21 with Docker-backed PostgreSQL integration tests |
 
-![Validation Error](screenshots/validation-error.png)
+Prices and inventory totals use `BigDecimal`. PostgreSQL stores unit prices as `NUMERIC(10,2)`. The application updates the desktop from completed asynchronous requests. The backend enforces product IDs and validates data at the API boundary.
 
-### Delete Confirmation
-Confirmation is required before deleting a product.
+## Run the synthetic demo
 
-![Delete Confirmation](screenshots/delete-confirmation.png)
+Install **JDK 21**, **Maven 3.9 or newer**, and **Docker with Compose v2**. Start Docker in Linux container mode. Run commands from the repository root.
 
-## Tech Stack
+### 1. Start PostgreSQL and the backend
 
-| Technology | Purpose |
-|---|---|
-| Java 21 | Application logic |
-| JavaFX 21 | Desktop user interface |
-| PostgreSQL | Relational database |
-| JDBC | Database connectivity |
-| Maven | Build and dependency management |
-| JUnit 5 | Unit testing |
-| CSS | User interface styling |
-| Git & GitHub | Version control |
+Copy `.env.example` to `.env.demo` and set a unique local `POSTGRES_PASSWORD` in the copy. The example leaves it blank. An operating-system environment variable with the same name takes precedence over the file. The examples below use the default port of `8080`.
 
-## Project Structure
+~~~sh
+cp .env.example .env.demo
+docker compose --env-file .env.demo -p smartinventory-demo up --build --wait
+~~~
 
-```text
-SmartInventorz/
-├── src/
-│   ├── main/
-│   │   ├── java/org/example/
-│   │   │   ├── InventoryApp.java
-│   │   │   ├── Product.java
-│   │   │   ├── ProductRepository.java
-│   │   │   ├── DatabaseConnection.java
-│   │   │   ├── DatabaseTest.java
-│   │   │   ├── InventoryManager.java
-│   │   │   └── Main.java
-│   │   └── resources/
-│   │       └── style.css
-│   └── test/java/org/example/
-│       └── ProductTest.java
-├── pom.xml
-├── .gitignore
-└── README.md
-```
+On PowerShell, use `Copy-Item .env.example .env.demo` for the first command. PostgreSQL has no published host port and stores its data in a volume scoped to `smartinventory-demo`. Only the API is published, on loopback. A different project name gives a separate database volume.
 
-## Getting Started
+### 2. Load sample products
 
-### Prerequisites
+The seed assumes the default database and user in `.env.example`. Existing IDs are preserved if the seed is run again.
 
-- Java JDK 21
-- Apache Maven
-- PostgreSQL
-- IntelliJ IDEA or another Java IDE
+~~~sh
+docker compose --env-file .env.demo -p smartinventory-demo exec -T db psql -v ON_ERROR_STOP=1 -U smartinventory -d smartinventory < database/demo-data.sql
+~~~
 
-### Database Setup
+On PowerShell, send UTF-8 to the container.
 
-Create a PostgreSQL database named:
+~~~powershell
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Get-Content database/demo-data.sql -Raw -Encoding UTF8 |
+  docker compose --env-file .env.demo -p smartinventory-demo exec -T db psql -v ON_ERROR_STOP=1 -U smartinventory -d smartinventory
+~~~
 
-```sql
-CREATE DATABASE smart_inventory;
-```
+### 3. Launch the desktop
 
-The application uses a `products` table with the following columns:
+~~~sh
+mvn -pl desktop javafx:run
+~~~
 
-| Column | Java Type | Description |
-|---|---|---|
-| `id` | `int` | Product identifier |
-| `name` | `String` | Product name |
-| `price` | `double` | Product price |
-| `quantity` | `int` | Available stock |
+The JavaFX entry point is `org.example.InventoryApp`. The console entry point is `org.example.Main` in the desktop module. Both default to `http://localhost:8080`. When changing `API_PORT`, set `INVENTORY_API_BASE_URL` to the corresponding URL. The desktop uses REST by default and supports an explicit JDBC fallback via `INVENTORY_TRANSPORT=jdbc`. Leave that override unset for the demo.
 
-After creating the `smart_inventory` database, execute
-the SQL script below to create the required `products` table:
+Try filtering **Automatisierung** and **Niedriger Bestand** together, replenish the matching product above its minimum, and return to the dashboard to see the totals update. Closing JavaFX and running the following command removes the demo containers and keeps their inventory volume.
 
-[Database Schema](database/schema.sql)
+~~~sh
+docker compose --env-file .env.demo -p smartinventory-demo down
+~~~
 
-The script defines the product columns, primary key,
-and database constraints.
+### API and migrations
 
-### Database Connection
+- [Swagger UI](http://127.0.0.1:8080/swagger-ui/index.html)
+- [OpenAPI JSON](http://127.0.0.1:8080/v3/api-docs)
+- [Health](http://127.0.0.1:8080/actuator/health)
 
-The application currently expects these local connection settings:
+| Method | Path | Success |
+| --- | --- | --- |
+| GET | `/api/v1/products` | 200, sorted by ID |
+| GET | `/api/v1/products/{id}` | 200 |
+| POST | `/api/v1/products` | 201 with a Location header |
+| PUT | `/api/v1/products/{id}` | 200 |
+| DELETE | `/api/v1/products/{id}` | 204 |
 
-```text
-Host: localhost
-Port: 5432
-Database: smart_inventory
-Username: postgres
-```
+POST requires an ID. POST and PUT both accept a name, price and quantity, plus optional `category` and `minimumStock`. Omitted or null metadata defaults to `OTHER` and `0` on create and preserves existing values on update. Invalid requests, unknown products and duplicate IDs return problem details with status 400, 404 and 409 respectively.
 
-The database password is read from an environment variable named `DB_PASSWORD`.
+Flyway V1 creates the original `products` table. V2 adds constrained category and minimum stock fields and preserves existing product values. Compose enables migrations for its own database. An unversioned V1 copy requires explicit `INVENTORY_BASELINE_EXISTING=true` after inspecting its schema. Hibernate validates the schema, and Flyway clean is disabled.
 
-Configure this variable on your computer or in your IDE run configuration. Do not store passwords directly in source code or commit them to GitHub.
+For a native backend run, set `DB_URL`, `DB_USER`, and `DB_PASSWORD` for a dedicated database, then run `mvn -pl backend spring-boot:run`. Native startup validates by default. Set `INVENTORY_MIGRATIONS_ENABLED=true` when initializing a dedicated empty database. The legacy JDBC fallback uses these same connection variables, supports V1 and V2, and leaves schema management to Flyway.
 
-### Run the Application
+The Compose setup targets local evaluation. The API has no authentication or TLS, and the sample Compose database uses the PostgreSQL initialization account. Initialization credentials are applied when the volume is created. Editing the environment file alone does not rotate them.
 
-Clone the repository:
+## Build and test
 
-```bash
-git clone https://github.com/devpath-nrw/SmartInventory.git
-```
+Run the full suite in a fresh checkout with Docker running.
 
-Open the project in IntelliJ IDEA, configure PostgreSQL and `DB_PASSWORD`, and run:
+~~~sh
+mvn clean verify
+~~~
 
-```bash
-mvn javafx:run
-```
-
-The JavaFX entry point is `org.example.InventoryApp`.
-
-The repository also contains an earlier console-based implementation in `Main.java`.
-
-## Testing
-
-The project includes five JUnit 5 unit tests covering:
-
-- Valid product creation
-- Negative price validation
-- Negative quantity validation
-- Empty product name validation
-- Invalid product ID validation
-
-Run `ProductTest.java` using your IDE's JUnit test runner.
-
-## Possible Future Improvements
-
-- CSV import and export
-- Additional database integration tests
-- Low-stock alerts
-- Improved database setup automation
-- Application packaging for easier installation
-
-## About This Project
-
-SmartInventory is a personal software development portfolio project built to strengthen practical skills in Java, object-oriented design, SQL databases, desktop applications, unit testing, and Git workflows.
+Desktop tests cover filters, exact monetary calculations, CSV encoding and escaping, input validation, loopback HTTP and legacy JDBC using H2. Backend tests exercise REST, persistence and Flyway with H2 and disposable PostgreSQL 15 Testcontainers, including an upgrade from V1 using synthetic records. GitHub Actions is configured to run the reactor on Java 21 on pushes and pull requests.
