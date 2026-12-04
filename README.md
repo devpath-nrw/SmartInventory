@@ -1,18 +1,24 @@
 # SmartInventory
 
+![Java 21](screenshots/badges/java.svg) ![JavaFX 21](screenshots/badges/javafx.svg) ![Spring Boot 4](screenshots/badges/spring-boot.svg) ![PostgreSQL 15](screenshots/badges/postgresql.svg) ![Docker Compose](screenshots/badges/docker.svg)
+
 SmartInventory is a desktop application for small warehouse and workshop inventories. The JavaFX dashboard highlights items that need replenishment and shows how much capital is tied up in stock. The product workspace supports editing, combined filters, and CSV export for handoff.
 
-![SmartInventory dashboard with synthetic stock levels, inventory value and replenishment priorities](screenshots/release-dashboard.jpg)
+> **61 automated tests passed locally** across the desktop and backend. GitHub Actions is configured for hosted verification.
+
+![SmartInventory dashboard with synthetic stock levels, inventory value and replenishment priorities](screenshots/release-dashboard.png)
 
 ## Product walkthrough
 
-![SmartInventory walkthrough showing the dashboard, combined filters, stock editing and refreshed inventory](screenshots/release-walkthrough.gif)
+![SmartInventory workflow showing a low-stock search, replenishment, updated metrics and a saved CSV](screenshots/release-walkthrough.gif)
 
-[Download the 71-second captioned walkthrough](screenshots/release-walkthrough.mp4)
+[Watch the 49-second live application recording](screenshots/release-walkthrough.mp4)
+
+The recording uses synthetic inventory. It follows one item from the low-stock filter through replenishment, updated dashboard metrics, and CSV export.
 
 | Product workspace | Edit product |
 | --- | --- |
-| ![Product table with stock-status indicators and category filters](screenshots/release-products.jpg) | ![Edit form with the minimum stock field and both form actions](screenshots/release-edit.jpg) |
+| ![Product table with stock-status indicators and category filters](screenshots/release-products.png) | ![Edit form with the minimum stock field and both form actions](screenshots/release-edit.png) |
 
 - **Replenishment** prioritizes zero-stock items, then orders low-stock items by the units needed to move above their minimum. Stock is low when it is positive and at or below the minimum.
 - **Product management** supports create, edit and delete. The table combines name or ID, category and status filters with sorting.
@@ -22,13 +28,25 @@ SmartInventory is a desktop application for small warehouse and workshop invento
 ## Architecture and stack
 
 ~~~mermaid
-flowchart LR
-    Desktop["JavaFX desktop and console"] --> Client["Java HTTP client + Jackson"]
-    Client -->|JSON over HTTP| API["Spring Boot REST API"]
-    API --> Service["Validation + transactional service"]
-    Service --> Repository["Spring Data JPA"]
-    Repository --> DB[("PostgreSQL 15")]
-    Flyway["Flyway migrations"] --> DB
+flowchart TB
+    subgraph desktop["Desktop module (Java 21)"]
+        FX["JavaFX desktop"] --> CLIENT["InventoryClient"]
+        CLI["Console"] --> CLIENT
+        CLIENT -->|Default| HTTP["Java HTTP Client + Jackson"]
+        CLIENT -.-> JDBC["JDBC fallback"]
+    end
+
+    subgraph backend["Backend module (Spring Boot 4)"]
+        API["Spring MVC + validation"] --> SERVICE["Transactional product service"]
+        SERVICE --> JPA["Spring Data JPA"]
+        FLYWAY["Flyway"]
+    end
+
+    PG[("PostgreSQL 15")]
+    HTTP -->|JSON over HTTP| API
+    JPA --> PG
+    FLYWAY -->|V1 and V2 migrations| PG
+    JDBC -.->|Schema-aware SQL| PG
 ~~~
 
 | Module | Responsibility |
